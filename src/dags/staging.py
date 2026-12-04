@@ -26,16 +26,25 @@ def staging():
 
     @task
     def pending_review() -> list[int]:
+        """
+        Получение списка первичных ключей пакетов отзывов, которые в статусе processing (ждут обработки).
+        """
         with connect() as conn:
             return batches.by_status(conn, "review", "processing")
 
     @task
     def pending_enrichment() -> list[int]:
+        """
+        Получение списка первичных ключей пакетов разметки, которые в статусе processing (ждут обработки).
+        """
         with connect() as conn:
             return batches.by_status(conn, "enrichment", "processing")
 
     @task(retries=2, retry_delay=timedelta(minutes=1))
     def stage_review(batch_review_id: int) -> int:
+        """
+        Обработка (сохранение из raw в staging, вставка в таблицу признаков) отзывов по указанному ключу пакета.
+        """
         with connect() as conn:
             with run_step(conn, "quality", batch_review_id=batch_review_id) as step:
                 accepted, rejected = quality.check_reviews(conn, batch_review_id)
@@ -48,6 +57,9 @@ def staging():
 
     @task(retries=2, retry_delay=timedelta(minutes=1))
     def stage_enrichment(batch_enrichment_id: int) -> int:
+        """
+        Обработка (сохранение из raw в staging, добавление в таблицу признаков) разметки по указанному ключу пакета.
+        """
         with connect() as conn:
             with run_step(conn, "quality", batch_enrichment_id=batch_enrichment_id) as step:
                 accepted, rejected = quality.check_enrichment(conn, batch_enrichment_id)

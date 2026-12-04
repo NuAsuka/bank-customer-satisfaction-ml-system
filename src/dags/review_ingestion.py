@@ -23,7 +23,7 @@ SKIP_STATUSES = ("processing", "done")
     start_date=pendulum.datetime(2025, 1, 1, tz="Europe/Moscow"),
     catchup=False,
     max_active_runs=1,
-    doc_md="Загрузка данных из датасетов в raw слой хранилища данных."
+    doc_md="Загрузка отзывов в raw слой хранилища данных."
 )
 def review_ingestion():
 

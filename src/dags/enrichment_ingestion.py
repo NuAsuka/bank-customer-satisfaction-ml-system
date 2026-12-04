@@ -24,6 +24,7 @@ SKIP_STATUSES = ("processing", "done")
     catchup=False,
     max_active_runs=1,
     tags=["ml"],
+    doc_md="Загрузка разметки в raw слой хранилища данных."
 )
 def enrichment_ingestion():
 

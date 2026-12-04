@@ -12,6 +12,7 @@ CREATE SCHEMA IF NOT EXISTS raw;
 CREATE SCHEMA IF NOT EXISTS quarantine;
 CREATE SCHEMA IF NOT EXISTS staging;
 
+-- Ресстр загруженных пакетов отзывов.
 CREATE TABLE etl.review_batches (
     batch_review_id bigint      GENERATED ALWAYS AS IDENTITY,
     file_name       text        NOT NULL,
@@ -31,7 +32,7 @@ CREATE TABLE etl.review_batches (
         CHECK (rows_loaded IS NULL OR rows_loaded >= 0)
 );
 
--- Реестр загруженных файлов разметки.
+-- Реестр загруженных пакетов разметки.
 CREATE TABLE etl.review_enrichment_batches (
     batch_enrichment_id bigint      GENERATED ALWAYS AS IDENTITY,
     file_name           text        NOT NULL,

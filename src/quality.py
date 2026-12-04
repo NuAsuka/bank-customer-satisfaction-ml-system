@@ -48,6 +48,10 @@ def normalize_source(value):
 
 
 def _reason_review(row, seen_texts, batch_date):
+    """
+    Проверка качества отдельной строки отзыва. Если проверка успешна - None, если неуспешна - возварщается причина 
+    по которой проверка не прошла.
+    """
     text = row.review_text
     if text is None or (isinstance(text, float) and pd.isna(text)) or not str(text).strip():
         return "пустой текст"
@@ -70,6 +74,11 @@ def _reason_review(row, seen_texts, batch_date):
 
 
 def check_reviews(conn, batch_review_id: int) -> tuple[int, int]:
+    """
+    Производит проверку качества отзывов указанного ключа пакета. 
+    Возвращает количество записей успешно обработанных и попавших в карантин.
+    """
+
     with conn.cursor() as cur:
         cur.execute(
             "SELECT loaded_at::date FROM etl.review_batches WHERE batch_review_id = %s",
@@ -147,6 +156,10 @@ def check_reviews(conn, batch_review_id: int) -> tuple[int, int]:
 
 
 def _reason_enrichment(row, known_reviews):
+    """
+    Проверка качества отдельной строки разметки. 
+    Если проверка успешна - None, если неуспешна - возварщается причина по которой проверка не прошла.
+    """
     if (row.id_client, row.review_dttm) not in known_reviews:
         return "отзыв не найден в raw.review"
     if normalize_product(row.product) not in PRODUCTS:
@@ -161,6 +174,10 @@ def _reason_enrichment(row, known_reviews):
 
 
 def check_enrichment(conn, batch_enrichment_id: int) -> tuple[int, int]:
+    """
+    Производит проверку качества разметки указанного ключа пакета. 
+    Возвращает количество записей успешно обработанных и попавших в карантин.
+    """
     df = read_frame(
         conn,
         "SELECT id_client, review_dttm, review_source, product, review_emotion "

@@ -1,4 +1,9 @@
 def build(conn, batch_review_id: int | None = None, batch_enrichment_id: int | None = None) -> int:
+    """
+    Заполнение таблицы признаков: вставка отзывов, обновление разметки или полная пересборка 
+    для записей из указанных ключей отзывов/разметки. 
+    Возвращает число обновлённых/добавленных строк в базу данных.
+    """
     with conn.cursor() as cur:
         if batch_review_id is not None:
             cur.execute(

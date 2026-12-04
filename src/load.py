@@ -7,7 +7,8 @@ ENRICHMENT_COLUMNS = ["id_client", "review_dttm", "product", "review_emotion"]
 
 
 def _value(value):
-    """Приведение nan, пустых строк или строк состоящих только из пробелов к None, 
+    """
+    Приведение nan, пустых строк или строк состоящих только из пробелов к None, 
     остальные значения не меняются
     """
     if value is None:
@@ -50,8 +51,9 @@ def period(df: pd.DataFrame) -> tuple:
 
 
 def load_reviews(conn, batch_review_id: int, path) -> dict:
-    """Загрузка отзывов в raw слой базы данных.
-    Проставляются id батча загрузки.
+    """
+    Загрузка отзывов в raw слой базы данных.
+    Возвращает информацию статистику по загруженным данным.
     """
     df = read_reviews(path)
     start, end = period(df)

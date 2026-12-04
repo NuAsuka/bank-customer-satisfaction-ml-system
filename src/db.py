@@ -17,7 +17,7 @@ def dsn() -> str:
 
 @contextmanager
 def connect():
-    """Контекстны менеджер для создания соединения к базе данных."""
+    """Контекстный менеджер для создания соединения к базе данных."""
     conn = psycopg2.connect(dsn())
     try:
         yield conn

@@ -7,6 +7,9 @@ STAGES = ("load", "quality", "features", "scoring", "train", "kpi")
 
 @dataclass
 class Step:
+    """
+    Датакласс с информацией о запуске.
+    """
     run_id: int
     rows_in: int | None = None
     rows_out: int | None = None
@@ -22,6 +25,10 @@ def run_step(
     attempt: int = 1,
     model_version: str | None = None,
 ):
+    """
+    Логирование запуска в таблице run_log схемы etl.
+    Возвращает датакласс, на основании содержания которого будет окончательно обнавлён лог запуска.
+    """
     if stage not in STAGES:
         raise ValueError(f"неизвестная стадия: {stage}")
     with conn.cursor() as cur:

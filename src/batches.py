@@ -10,8 +10,9 @@ KINDS = {
 
 
 def _meta(kind: str) -> tuple[str, str]:
-    """Проверка, что запись из существующего потока
-    Возврат таблицы и первичного ключа потока
+    """
+    Переданный поток в качестве аргумента проверяется на существование. 
+    Возврат таблицы и первичного ключа для потока (метаинформации о потоке).
     """
     if kind not in KINDS:
         raise ValueError(f"неизвестный поток: {kind}")
@@ -30,6 +31,7 @@ def file_sha256(path) -> str:
 
 
 def lookup(conn, kind: str, path) -> tuple[int, str] | None:
+    """Для необработанного пакета возвращает None. Для обработанного первичный ключ и статус."""
     table, key = _meta(kind)
     with conn.cursor() as cur:
         cur.execute(f"SELECT {key}, status FROM {table} WHERE file_sha256 = %s", (file_sha256(path),))
@@ -44,6 +46,9 @@ def find(conn, kind: str, path) -> int | None:
 
 
 def by_status(conn, kind: str, status: str) -> list[int]:
+    """
+    Получение списка ключей пакетов из таблицы типа kind, которые имеют определённый статус.
+    """
     table, key = _meta(kind)
     with conn.cursor() as cur:
         cur.execute(f"SELECT {key} FROM {table} WHERE status = %s ORDER BY {key}", (status,))
@@ -51,6 +56,9 @@ def by_status(conn, kind: str, status: str) -> list[int]:
 
 
 def by_name(conn, kind: str, name: str) -> tuple[int, str] | None:
+    """
+    Возвращает ключ и текущий статус обработки пакета из etl схемы по названию файла пакета.
+    """
     table, key = _meta(kind)
     with conn.cursor() as cur:
         cur.execute(
@@ -62,6 +70,7 @@ def by_name(conn, kind: str, name: str) -> tuple[int, str] | None:
 
 
 def incoming(directory) -> list[Path]:
+    """Возврат списка путей пакетов в директории."""
     folder = Path(directory)
     if not folder.is_dir():
         raise FileNotFoundError(f"нет каталога {folder}")
@@ -81,7 +90,11 @@ def incoming(directory) -> list[Path]:
 
 
 def register(conn, kind: str, path) -> int:
-    """Регистрация пакета (файла) в базе данных"""
+    """
+    Добавляет запись о пакете в etl слой базы данных.
+    Если пакет ранее не обрабатывался, то добавляет запись в базу.
+    Возвращает первичный ключ пакета в базе данных.
+    """
     table, key = _meta(kind)
     sha = file_sha256(path)
     with conn.cursor() as cur:
@@ -111,7 +124,9 @@ def set_status(
     period_start: date | None = None,
     period_end: date | None = None,
 ) -> None:
-    """Обновлеие свойств уже зарегестрированных пакетов."""
+    """
+    Обновлеие информации в таблицах etl слоя о уже загруженных пакетах.
+    """
     table, key = _meta(kind)
     fields = ["status = %s"]
     values: list = [status]
