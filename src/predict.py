@@ -6,6 +6,7 @@ import pandas as pd
 from psycopg2.extras import execute_values
 
 from .db import read_frame
+from .metrics import WORKING_THRESHOLD
 
 from .quality import EMOTIONS
 
@@ -31,7 +32,7 @@ def predict_batch(
     conn,
     batch_review_id: int,
     models_dir=MODELS_DIR,
-    threshold: float = 0.5,
+    threshold: float = WORKING_THRESHOLD,
 ) -> int:
     pipe, current = load_model(models_dir)
     version = current["model_version"]

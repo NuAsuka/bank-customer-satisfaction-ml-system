@@ -1,0 +1,49 @@
+{
+  "model_version": "v2",
+  "trained_at": "2026-12-11T18:29:52.230083+00:00",
+  "run_id": "20261120T092938-fa0a86",
+  "family": "logistic_regression",
+  "params": {
+    "C": 10.0,
+    "l1_ratio": 0.0
+  },
+  "text_repr": "tfidf",
+  "use_numeric": true,
+  "features": [
+    "review_text",
+    "review_source"
+  ],
+  "n_train": 52446,
+  "n_test": 0,
+  "seed": 42,
+  "sklearn_version": "1.9.1",
+  "cv": {
+    "scheme": "TimeSeriesSplit",
+    "n_splits": 5,
+    "test_size": 0.2
+  },
+  "roc_auc_mean": null,
+  "roc_auc_std": null,
+  "pr_auc_mean": null,
+  "f2_mean": null,
+  "brier_mean": null,
+  "artifact": "model_v2.joblib",
+  "base_version": "v1",
+  "holdout": {
+    "batch_review_id": 5,
+    "rows": 1563
+  },
+  "candidate": {
+    "roc_auc": 0.9970140726280922,
+    "f2": 0.9886291850915983,
+    "share_gap": 0.007037747920665416
+  },
+  "previous_model": {
+    "model_version": "v1",
+    "roc_auc": 0.9961927725593954,
+    "f2": 0.98547062539482,
+    "share_gap": 0.007037747920665416
+  },
+  "accepted": true,
+  "reasons": []
+}

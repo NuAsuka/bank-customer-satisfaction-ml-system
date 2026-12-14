@@ -17,6 +17,32 @@ services:
     volumes:
       - postgres_data_ml_project:/var/lib/postgresql/data
       - ../sql:/docker-entrypoint-initdb.d:z
+  ml:
+    build:
+      context: ../..
+      dockerfile: src/docker/ml.Dockerfile
+    container_name: ml_ml_project
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_USER: admin
+      DB_PASSWORD: 1
+      DB_NAME: database_ml_project
+    ports:
+      - "8000:8000"
+    volumes:
+      - ../../models:/app/models:z
+      - ../../data:/app/data:z
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    depends_on:
+      db:
+        condition: service_healthy
+
   airflow:
     image: apache/airflow:3.3.2
     command:
@@ -29,7 +55,6 @@ services:
     environment:
       AIRFLOW__CORE__EXECUTOR: LocalExecutor
       AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://admin:1@db:5432/airflow
-      _PIP_ADDITIONAL_REQUIREMENTS: pandas scikit-learn psycopg2-binary joblib
       AIRFLOW__CORE__LOAD_EXAMPLES: "False"
       AIRFLOW__CORE__DEFAULT_TIMEZONE: Europe/Moscow
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: "admin:admin"
@@ -39,16 +64,74 @@ services:
       DB_NAME: database_ml_project
       DB_USER: admin
       DB_PASSWORD: 1
+      ML_URL: http://ml:8000
     volumes:
       - ../dags:/opt/airflow/dags:z
-      - ..:/opt/airflow/project/src:z
       - ../../config:/opt/airflow/secrets:z
-      - ../../data:/opt/airflow/project/data:z
     ports:
       - "8085:8080"
     depends_on:
       db:
         condition: service_healthy
+      ml:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis_ml_project
+    restart: "no"
+
+  panel_init:
+    image: redash/redash:latest
+    container_name: panel_init_ml_project
+    command: create_db
+    environment:
+      REDASH_DATABASE_URL: postgresql://admin:1@db:5432/redash
+      REDASH_REDIS_URL: redis://redis:6379/0
+      REDASH_SECRET_KEY: ml-project-secret
+      REDASH_COOKIE_SECRET: ml-project-cookie
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    restart: "no"
+
+  panel:
+    image: redash/redash:latest
+    container_name: panel_ml_project
+    command: server
+    environment:
+      REDASH_DATABASE_URL: postgresql://admin:1@db:5432/redash
+      REDASH_REDIS_URL: redis://redis:6379/0
+      REDASH_SECRET_KEY: ml-project-secret
+      REDASH_COOKIE_SECRET: ml-project-cookie
+      REDASH_WEB_WORKERS: 1
+      REDASH_LOG_LEVEL: INFO
+    ports:
+      - "5000:5000"
+    depends_on:
+      panel_init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_started
+    restart: "no"
+
+  panel_worker:
+    image: redash/redash:latest
+    container_name: panel_worker_ml_project
+    command: worker
+    environment:
+      REDASH_DATABASE_URL: postgresql://admin:1@db:5432/redash
+      REDASH_REDIS_URL: redis://redis:6379/0
+      REDASH_SECRET_KEY: ml-project-secret
+      REDASH_COOKIE_SECRET: ml-project-cookie
+      QUEUES: queries
+      WORKERS_COUNT: 1
+    depends_on:
+      panel:
+        condition: service_started
+    restart: "no"
 
 volumes:
   postgres_data_ml_project:

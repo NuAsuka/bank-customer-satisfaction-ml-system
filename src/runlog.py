@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 
-STAGES = ("load", "quality", "features", "scoring", "train", "kpi")
+STAGES = ("load", "quality", "features", "scoring", "train", "rollback", "kpi")
 
 
 @dataclass

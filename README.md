@@ -20,11 +20,11 @@
 
 ## Архитектура
 
-Airflow запускает шаги по расписанию, PostgreSQL хранит все слои в одной базе, Python-пайплайн чистит данные, считает признаки, обучает модель и выполняет пакетный инференс. Артефакты модели версионируются файлами в Git.
+«Airflow» запускает шаги по расписанию и вызывает сервис «ml» по протоколу HTTP. Сервис на «FastAPI» выполняет приём порции, проверки качества, сборку признаков, предсказания и расчёт показателей, каждый шаг пишется в журнал. PostgreSQL хранит все слои в одной базе. Артефакты модели версионируются файлами в `models`, действующая версия задана указателем `models/current.json`.
 
-![Диаграмма контейнеров](<reports/figures/контейнеров С4.jpg>)
+![Диаграмма контейнеров](<reports/figures/контейнеров С4.png>)
 
-В Docker Compose поднимаются PostgreSQL и Airflow.
+В Docker Compose поднимаются PostgreSQL, Airflow, ML-сервис на «FastAPI» и панель «Redash» с Redis.
 Стек проекта: Python, pandas, scikit-learn, PostgreSQL, Airflow, Docker и Git.
 
 
@@ -33,6 +33,30 @@ Airflow запускает шаги по расписанию, PostgreSQL хра
 Порция приходит двумя файлами CSV с одинаковыми ключами: признаки и разметка. Загрузчик пишет её в слой raw, проверки качества отбраковывают пустые, короткие и повторные отзывы, записи с некорректной датой и отзывы с площадки вне справочника, всё это уходит в quarantine. Остальное попадает в staging. Признаки считаются в конвейере модели одним и тем же кодом при обучении и при инференсе, поэтому на новых данных модель видит те же преобразования. Предсказания сохраняются в `staging.ml_predictions` вместе с версией модели.
 
 ![Диаграмма деятельности](<reports/figures/activity-uml.jpg>)
+
+## Программный интерфейс
+
+ML-сервис отдаёт предсказание по одному отзыву, показатели и состояние:
+«POST /predict» возвращает вероятность негатива и метку, «GET /metrics»
+показывает показатели последней порции из «staging.metrics_history», «GET /health»
+проверяет доступность модели и базы. Запрос описан классом на «pydantic», поэтому
+некорректные поля отклоняются с кодом 422, интерактивная документация
+доступна по адресу «/docs».
+
+Сервис выполняет и шаги обработки, которые раньше жили внутри «Airflow»:
+«POST /ingestion/review» и «POST /ingestion/enrichment» принимают очередной
+файл, «GET /staging/pending/{kind}» отдаёт порции в статусе processing,
+«POST /staging/review/{batch_id}» и «POST /staging/enrichment/{batch_id}»
+выполняют проверку качества и сборку признаков, «POST /retrain» обучает
+претендента и сравнивает его с действующей моделью на отложенной части
+последней порции, «POST /rollback» возвращает предыдущую версию. DAG'и
+оркестратора обращаются к этим методам по адресу `http://ml:8000` и не
+импортируют код пайплайна.
+
+Локальный запуск: `uvicorn src.api:app --host 0.0.0.0 --port 8000`,
+в контейнере: `docker compose -f src/docker/docker-compose.yaml up -d ml`. Автоматические тесты лежат в
+`tests/test_api.py` и `tests/test_release.py` и запускаются командой
+`python -m pytest -q`.
 
 ## Данные
 
@@ -66,49 +90,122 @@ Airflow запускает шаги по расписанию, PostgreSQL хра
 ## Структура репозитория
 
 ```
-src/                    код пайплайна
+src/                    код пайплайна и сервиса
   cli.py                единая точка запуска шагов
+  api.py                HTTP-сервис и ручки оркестратора
+  orchestration.py      шаги приёма, staging и переобучения
+  process_batch.py      сценарий обработки порции одной командой
   load.py quality.py    приёмка порций, проверки качества, карантин
   features.py           сборка слоя staging и таблицы обучения
   models.py             семейства моделей и конвейер признаков
   experiments.py        прогоны, таблицы, кривые, решение о модели
-  train_final.py        обучение итоговой модели и версия артефакта
+  train_final.py        обучение модели, версии и указатель current.json
   predict.py            пакетный инференс
+  metrics.py            расчёт и сохранение показателей
+  dashboard/            запросы и сборка панели Redash
   dags/                 четыре DAG Airflow
   sql/storage_schema.sql  DDL слоёв raw, quarantine, staging и etl
-  docker/docker-compose.yaml  PostgreSQL и Airflow
-models/                 артефакт модели, метаданные, текущая версия
+  docker/docker-compose.yaml  база, сервис, Airflow, панель и Redis
+models/                 артефакты модели, метаданные, действующая версия
+tests/                  автотесты API и правила замены модели
 experiments/            журнал запусков, таблицы, кривые, решение
 notebooks/              разведочный анализ, эксперименты, итоговая оценка
-reports/                источник истины, схема БД, рисунки
+reports/                черновик отчёта, схема БД, рисунки
 data/                   выгрузка и входящие порции
 ```
 
 ## Запуск
 
+Нужны Docker с «Docker Compose» и Python 3.12 для тестов и локальных команд.
+
+```bash
+docker compose -f src/docker/docker-compose.yaml up -d --build
+```
+
+Первый запуск собирает образ сервиса «ml» и занимает несколько минут. После старта доступны:
+
+| Сервис | Адрес | Вход |
+| --- | --- | --- |
+| Панель «Redash» | http://localhost:5000 | admin@example.com / admin |
+| «Airflow» | http://localhost:8085 | admin / admin |
+| Сервис «ml», документация API | http://localhost:8000/docs | без входа |
+| PostgreSQL | localhost:5433, база `database_ml_project` | admin / 1 |
+
+Панель «Redash» и её база поднимаются вместе с контейнерами, но учётная запись, источник данных и ключ API создаются один раз при первом запуске:
+
+```bash
+docker exec panel_ml_project ./manage.py users create admin@example.com admin --admin --password admin
+docker exec panel_ml_project ./manage.py ds new "ML project" --type pg \
+  --options '{"host": "db", "port": 5432, "user": "redash_ro", "password": "redash", "dbname": "database_ml_project"}'
+```
+
+Ключ API администратора находится в настройках пользователя, раздел «API Key». По этому ключу собирается дашборд:
+
+```bash
+REDASH_URL=http://127.0.0.1:5000 \
+REDASH_API_KEY=<ключ> \
+REDASH_DATA_SOURCE_ID=1 \
+python -m src.dashboard.provision
+```
+
+Подробности по панели приведены в [src/dashboard/README.md](src/dashboard/README.md).
+
+Проверка сервиса:
+
+```bash
+curl -s localhost:8000/health
+```
+
+Загрузка базовой выгрузки и её разметки:
+
+```bash
+docker exec ml_ml_project python -m src.cli ingest-review --file data/incoming/features/history.csv
+docker exec ml_ml_project python -m src.cli ingest-enrichment --file data/incoming/labels/history.csv
+```
+
+Записям базовой выгрузки тоже нужно предсказание, иначе в слое staging останутся записи без вероятности.
+
+```bash
+docker exec ml_ml_project python -m src.cli predict --batch-id 1
+```
+
+Обработка порции одной командой. Файл разметки с тем же именем находится автоматически:
+
+```bash
+docker exec ml_ml_project python -m src.cli process-batch data/incoming/features/batch_01.csv
+```
+
+Показатели последней порции отдаёт «GET /metrics», на панели их пересчитывает кнопка «Обновить».
+
+Переобучение и откат:
+
+```bash
+curl -s -X POST localhost:8000/retrain
+curl -s -X POST localhost:8000/rollback
+```
+
+Тесты запускаются на хосте при работающей базе:
+
 ```bash
 python3 -m venv .venv
 ./.venv/bin/pip install -r requirements.txt
-docker compose -f src/docker/docker-compose.yaml up -d
+./.venv/bin/python -m pytest -q
 ```
 
-Airflow открывается на http://localhost:8085 с логином admin и паролем admin, PostgreSQL слушает порт 5433, база `database_ml_project`. Пароли локальной сборки лежат в `src/docker/docker-compose.yaml`.
+Остановка без потери данных:
 
 ```bash
-# загрузка исторической выгрузки и запуск расчётов
-./.venv/bin/python -m src.cli ingest-review --file data/incoming/history.csv
-./.venv/bin/python -m src.cli suite --csv data/incoming/history.csv
-
-# обучение новой версии и инференс по загруженной порции
-./.venv/bin/python -m src.cli train --version v1
-./.venv/bin/python -m src.cli predict --batch-id 1
+docker compose -f src/docker/docker-compose.yaml down
 ```
+
+Данные остаются в томе `postgres_data_ml_project`.
 
 ## Планы
 
-- витрина ключевых показателей и дашборд Redash;
-- DAG пакетного инференса и пересчёта метрик по мере поступления разметки;
-- мониторинг PSI и автозапуск переобучения по событию.
+- автоматическое обновление запросов панели и оповещения о нарушениях порогов;
+- возобновление сценария с последнего успешного шага после сбоя;
+- учёт экспериментов в «MLflow» и запуск тестов в «CI»;
+- резервное копирование тома базы и указателя версии модели.
 
 ## Документация
 

@@ -92,7 +92,7 @@ def check_reviews(conn, batch_review_id: int) -> tuple[int, int]:
     df = read_frame(
         conn,
         "SELECT id_client, review_dttm, review_source, review_text "
-        "FROM raw.review WHERE batch_review_id = %s ORDER BY review_dttm",
+        "FROM raw.review WHERE batch_review_id = %s ORDER BY review_dttm, id_client",
         (batch_review_id,),
     )
     other = read_frame(
@@ -122,6 +122,35 @@ def check_reviews(conn, batch_review_id: int) -> tuple[int, int]:
         )
 
     with conn.cursor() as cur:
+        if rejected:
+            rejected_keys = [(row[0], row[1]) for row in rejected]
+            for table in ("staging.ml_predictions", "staging.training_set", "staging.review_clean"):
+                execute_values(
+                    cur,
+                    f"""
+                    DELETE FROM {table} AS t
+                    USING (VALUES %s) AS v(id_client, review_dttm)
+                    WHERE t.id_client = v.id_client
+                      AND t.review_dttm = v.review_dttm
+                    """,
+                    rejected_keys,
+                    template="(%s::varchar, %s::timestamptz)",
+                    page_size=1000,
+                )
+        if accepted:
+            accepted_keys = [(row[0], row[1]) for row in accepted]
+            execute_values(
+                cur,
+                """
+                DELETE FROM quarantine.review AS q
+                USING (VALUES %s) AS v(id_client, review_dttm)
+                WHERE q.id_client = v.id_client
+                  AND q.review_dttm = v.review_dttm
+                """,
+                accepted_keys,
+                template="(%s::varchar, %s::timestamptz)",
+                page_size=1000,
+            )
         if accepted:
             execute_values(
                 cur,
@@ -181,7 +210,7 @@ def check_enrichment(conn, batch_enrichment_id: int) -> tuple[int, int]:
     df = read_frame(
         conn,
         "SELECT id_client, review_dttm, review_source, product, review_emotion "
-        "FROM raw.review_enrichment WHERE batch_enrichment_id = %s ORDER BY review_dttm",
+        "FROM raw.review_enrichment WHERE batch_enrichment_id = %s ORDER BY review_dttm, id_client",
         (batch_enrichment_id,),
     )
     known = read_frame(conn, "SELECT id_client, review_dttm FROM raw.review")
@@ -206,6 +235,49 @@ def check_enrichment(conn, batch_enrichment_id: int) -> tuple[int, int]:
         )
 
     with conn.cursor() as cur:
+        if rejected:
+            rejected_keys = [(row[0], row[1]) for row in rejected]
+            execute_values(
+                cur,
+                """
+                DELETE FROM staging.review_enrichment_clean AS e
+                USING (VALUES %s) AS v(id_client, review_dttm)
+                WHERE e.id_client = v.id_client
+                  AND e.review_dttm = v.review_dttm
+                """,
+                rejected_keys,
+                template="(%s::varchar, %s::timestamptz)",
+                page_size=1000,
+            )
+            execute_values(
+                cur,
+                """
+                UPDATE staging.training_set AS t
+                   SET product = NULL,
+                       review_emotion = NULL,
+                       batch_enrichment_id = NULL
+                  FROM (VALUES %s) AS v(id_client, review_dttm)
+                 WHERE t.id_client = v.id_client
+                   AND t.review_dttm = v.review_dttm
+                """,
+                rejected_keys,
+                template="(%s::varchar, %s::timestamptz)",
+                page_size=1000,
+            )
+        if accepted:
+            accepted_keys = [(row[0], row[1]) for row in accepted]
+            execute_values(
+                cur,
+                """
+                DELETE FROM quarantine.review_enrichment AS q
+                USING (VALUES %s) AS v(id_client, review_dttm)
+                WHERE q.id_client = v.id_client
+                  AND q.review_dttm = v.review_dttm
+                """,
+                accepted_keys,
+                template="(%s::varchar, %s::timestamptz)",
+                page_size=1000,
+            )
         if accepted:
             execute_values(
                 cur,

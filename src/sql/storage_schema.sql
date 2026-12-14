@@ -2,10 +2,11 @@
 -- Хранилище системы анализа удовлетворённости клиентов банка.
 -- Схемы: etl (реестры загрузок и журнал запусков), raw (данные в том
 -- виде, в каком пришли от источника), quarantine (маркеры отбраковки),
--- staging (очищенные данные, прогнозы, обучающая выборка).
+-- staging (очищенные данные, прогнозы, обучающая выборка, история показателей).
 -- =====================================================================
 
 CREATE DATABASE airflow;
+CREATE DATABASE redash;
 
 CREATE SCHEMA IF NOT EXISTS etl;
 CREATE SCHEMA IF NOT EXISTS raw;
@@ -73,7 +74,7 @@ CREATE TABLE etl.run_log (
     CONSTRAINT fk_run_log_enrichment_batch
         FOREIGN KEY (batch_enrichment_id) REFERENCES etl.review_enrichment_batches (batch_enrichment_id),
     CONSTRAINT ck_run_log_stage
-        CHECK (stage IN ('load', 'quality', 'features', 'scoring', 'train', 'kpi')),
+        CHECK (stage IN ('load', 'quality', 'features', 'scoring', 'train', 'rollback', 'kpi')),
     CONSTRAINT ck_run_log_status
         CHECK (status IN ('running', 'success', 'failed', 'blocked', 'skipped')),
     CONSTRAINT ck_run_log_stream
@@ -224,7 +225,28 @@ CREATE TABLE staging.training_set (
         CHECK (review_emotion IS NULL OR review_emotion IN ('Позитивный', 'Негативный'))
 );
 
+-- История ключевых показателей: одна запись на порцию и показатель.
+CREATE TABLE staging.metrics_history (
+    batch_review_id bigint       NOT NULL,
+    metric          text         NOT NULL,
+    level           text         NOT NULL,
+    value           numeric(14,5) NOT NULL,
+    model_version   varchar(50),
+    calculated_at   timestamptz  NOT NULL DEFAULT now(),
+    CONSTRAINT pk_metrics_history PRIMARY KEY (batch_review_id, metric),
+    CONSTRAINT fk_metrics_history_batch
+        FOREIGN KEY (batch_review_id) REFERENCES etl.review_batches (batch_review_id),
+    CONSTRAINT ck_metrics_history_level
+        CHECK (level IN ('business', 'data', 'model', 'tech'))
+);
+
 -- индексы
+
+CREATE INDEX IF NOT EXISTS ix_ml_predictions_batch
+    ON staging.ml_predictions (batch_review_id, model_version);
+
+CREATE INDEX IF NOT EXISTS ix_metrics_history_metric
+    ON staging.metrics_history (metric, batch_review_id);
 
 -- описание
 
@@ -238,9 +260,26 @@ COMMENT ON TABLE quarantine.review_enrichment IS 'Маркер отбраков�
 COMMENT ON TABLE staging.review_clean IS 'Отзывы, прошедшие проверки качества';
 COMMENT ON TABLE staging.review_enrichment_clean IS 'Разметка, прошедшая проверки качества';
 COMMENT ON TABLE staging.ml_predictions IS 'Предсказания по версиям модели';
+COMMENT ON TABLE staging.metrics_history IS 'История ключевых показателей по порциям';
 COMMENT ON TABLE staging.training_set IS 'Обучающая выборка: отзывы плюс разметка';
 
 COMMENT ON COLUMN etl.run_log.stage IS 'load, quality, features, scoring, train, kpi';
 COMMENT ON COLUMN etl.run_log.status IS 'running, success, failed, blocked, skipped';
 COMMENT ON COLUMN etl.review_batches.status IS 'received, processing, done, blocked, failed';
 COMMENT ON COLUMN etl.review_enrichment_batches.status IS 'received, processing, done, blocked, failed';
+
+
+-- Доступ панели Redash: только чтение проектных схем.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'redash_ro') THEN
+        EXECUTE 'CREATE ROLE redash_ro LOGIN PASSWORD ''redash''';
+    END IF;
+END
+$$;
+
+GRANT CONNECT ON DATABASE database_ml_project TO redash_ro;
+GRANT USAGE ON SCHEMA etl, raw, quarantine, staging TO redash_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA etl, raw, quarantine, staging TO redash_ro;
+ALTER DEFAULT PRIVILEGES IN SCHEMA etl, raw, quarantine, staging
+    GRANT SELECT ON TABLES TO redash_ro;

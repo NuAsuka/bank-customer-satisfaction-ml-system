@@ -3,8 +3,9 @@ import json
 
 import pandas as pd
 
-from . import batches, experiments, features, load, predict, quality, train_final
+from . import batches, experiments, features, load, metrics, orchestration, predict, quality, train_final
 from .db import connect
+from .process_batch import process_batch as run_process_batch
 from .runlog import run_step
 
 
@@ -167,11 +168,43 @@ def _train(args) -> None:
     print(json.dumps({"model_version": meta["model_version"], "family": meta["family"]}, ensure_ascii=False))
 
 
+def _rollback(args) -> None:
+    print(json.dumps(orchestration.rollback(), ensure_ascii=False))
+
+
 def _predict(args) -> None:
     with connect() as conn:
-        with run_step(conn, "scoring", batch_review_id=args.batch_id) as step:
+        pointer = predict.load_current()
+        with run_step(
+            conn,
+            "scoring",
+            batch_review_id=args.batch_id,
+            model_version=pointer["model_version"],
+        ) as step:
             step.rows_out = predict.predict_batch(conn, args.batch_id)
     print(json.dumps({"rows": step.rows_out}, ensure_ascii=False))
+
+
+def _metrics(args) -> None:
+    with connect() as conn:
+        current = predict.load_current()
+        version = current["model_version"]
+        values = metrics.compute_batch_metrics(conn, args.batch_id, version)
+        saved = metrics.save_metrics(conn, args.batch_id, values, version)
+    print(
+        json.dumps(
+            {"batch_review_id": args.batch_id, "model_version": version, "metrics": saved},
+            ensure_ascii=False,
+        )
+    )
+
+
+def _process_batch(args) -> None:
+    try:
+        result = run_process_batch(args.file, labels_path=args.labels)
+    except FileNotFoundError as exc:
+        raise SystemExit(str(exc))
+    print(json.dumps(result, ensure_ascii=False))
 
 
 def _plots(args) -> None:
@@ -252,9 +285,21 @@ def build_parser() -> argparse.ArgumentParser:
     train_parser.add_argument("--csv")
     train_parser.set_defaults(func=_train)
 
+    rollback_parser = subparsers.add_parser("rollback")
+    rollback_parser.set_defaults(func=_rollback)
+
     predict_parser = subparsers.add_parser("predict")
     predict_parser.add_argument("--batch-id", type=int, required=True)
     predict_parser.set_defaults(func=_predict)
+
+    metrics_parser = subparsers.add_parser("metrics")
+    metrics_parser.add_argument("--batch-id", type=int, required=True)
+    metrics_parser.set_defaults(func=_metrics)
+
+    process_parser = subparsers.add_parser("process-batch")
+    process_parser.add_argument("file")
+    process_parser.add_argument("--labels")
+    process_parser.set_defaults(func=_process_batch)
 
     plots_parser = subparsers.add_parser("plots")
     plots_parser.add_argument("--csv")
